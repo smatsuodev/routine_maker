@@ -1,75 +1,73 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:fl_chart/fl_chart.dart';
 
-import '../providers/app_provider.dart';
-import '../models/daily_record.dart';
-import '../services/date_helper.dart';
+import '../../model/daily_record.dart';
+import '../../model/routine.dart';
+import '../../service/date_service.dart';
 import '../theme/app_theme.dart';
+import '../providers/app_providers.dart';
+import '../providers/dependency_providers.dart';
 
 /// 統計画面 - ルーティン達成率の推移を表示
-class StatsScreen extends StatefulWidget {
+class StatsScreen extends HookConsumerWidget {
   const StatsScreen({super.key});
 
   @override
-  State<StatsScreen> createState() => _StatsScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final selectedPeriod = useState(7);
+    final records = useState<List<DailyRecord>>([]);
+    final isLoading = useState(true);
 
-class _StatsScreenState extends State<StatsScreen> {
-  int _selectedPeriod = 7; // デフォルト: 1週間
-  List<DailyRecord> _records = [];
-  bool _isLoading = true;
+    Future<void> loadData() async {
+      isLoading.value = true;
+      final statsUsecase = ref.read(statsUsecaseProvider);
+      final end = DateTime.now();
+      final start = end.subtract(Duration(days: selectedPeriod.value - 1));
+      records.value = await statsUsecase.getRecordsInRange(start, end);
+      isLoading.value = false;
+    }
 
-  @override
-  void initState() {
-    super.initState();
-    _loadData();
-  }
+    useEffect(() {
+      loadData();
+      return null;
+    }, [selectedPeriod.value]);
 
-  Future<void> _loadData() async {
-    setState(() => _isLoading = true);
+    final allRoutinesAsync = ref.watch(allRoutinesProvider);
 
-    final provider = context.read<AppProvider>();
-    final end = DateTime.now();
-    final start = end.subtract(Duration(days: _selectedPeriod - 1));
-
-    _records = await provider.getRecordsInRange(start, end);
-
-    setState(() => _isLoading = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('統計')),
-      body: _isLoading
+      body: isLoading.value
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
-              onRefresh: _loadData,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  // 期間選択
-                  _buildPeriodSelector(),
-                  const SizedBox(height: 24),
-
-                  // 全体サマリー
-                  _buildOverallSummary(),
-                  const SizedBox(height: 24),
-
-                  // 達成率グラフ
-                  _buildCompletionRateChart(),
-                  const SizedBox(height: 24),
-
-                  // 履歴リスト
-                  _buildHistoryList(),
-                ],
+              onRefresh: loadData,
+              child: allRoutinesAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, s) => Center(child: Text('エラー: $e')),
+                data: (routines) => ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _buildPeriodSelector(selectedPeriod),
+                    const SizedBox(height: 24),
+                    _buildOverallSummary(records.value, routines, ref),
+                    const SizedBox(height: 24),
+                    _buildCompletionRateChart(
+                      records.value,
+                      routines,
+                      selectedPeriod.value,
+                      ref,
+                    ),
+                    const SizedBox(height: 24),
+                    _buildHistoryList(records.value),
+                  ],
+                ),
               ),
             ),
     );
   }
 
-  Widget _buildPeriodSelector() {
+  Widget _buildPeriodSelector(ValueNotifier<int> selectedPeriod) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -86,12 +84,9 @@ class _StatsScreenState extends State<StatsScreen> {
                   ButtonSegment(value: 14, label: Text('2週間')),
                   ButtonSegment(value: 30, label: Text('1ヶ月')),
                 ],
-                selected: {_selectedPeriod},
+                selected: {selectedPeriod.value},
                 onSelectionChanged: (selection) {
-                  setState(() {
-                    _selectedPeriod = selection.first;
-                  });
-                  _loadData();
+                  selectedPeriod.value = selection.first;
                 },
               ),
             ),
@@ -101,25 +96,28 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
-  Widget _buildOverallSummary() {
-    final provider = context.read<AppProvider>();
-    final routines = provider.allRoutines;
+  Widget _buildOverallSummary(
+    List<DailyRecord> records,
+    List<Routine> routines,
+    WidgetRef ref,
+  ) {
+    final statsUsecase = ref.read(statsUsecaseProvider);
 
     int totalCompleted = 0;
     int totalExpected = 0;
 
-    for (final record in _records) {
+    for (final record in records) {
       totalCompleted += record.completedRoutineIds.length;
-      // その日のルーティン数を概算
-      totalExpected += routines.where((r) => r.isActive).length ~/ 2 + 1;
+      final activeRoutines = routines.where((r) => r.isActive).length;
+      totalExpected += activeRoutines > 0 ? activeRoutines : 1;
     }
 
     final overallRate = totalExpected > 0
         ? (totalCompleted / totalExpected * 100).clamp(0.0, 100.0)
         : 0.0;
 
-    final daysWithRecords = _records.length;
-    final streakDays = _calculateStreak();
+    final daysWithRecords = records.length;
+    final streakDays = statsUsecase.calculateStreak(records);
 
     return Card(
       child: Padding(
@@ -200,36 +198,18 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
-  int _calculateStreak() {
-    if (_records.isEmpty) return 0;
-
-    // 日付でソート（新しい順）
-    final sortedRecords = List<DailyRecord>.from(_records)
-      ..sort((a, b) => b.date.compareTo(a.date));
-
-    int streak = 0;
-    DateTime? expectedDate = DateTime.now();
-
-    for (final record in sortedRecords) {
-      if (expectedDate != null &&
-          DateHelper.isSameDay(record.date, expectedDate)) {
-        if (record.completedRoutineIds.isNotEmpty) {
-          streak++;
-          expectedDate = expectedDate.subtract(const Duration(days: 1));
-        } else {
-          break;
-        }
-      } else if (expectedDate != null && record.date.isBefore(expectedDate)) {
-        // 日が飛んでいる場合はストリーク終了
-        break;
-      }
-    }
-
-    return streak;
-  }
-
-  Widget _buildCompletionRateChart() {
-    final chartData = _buildChartData();
+  Widget _buildCompletionRateChart(
+    List<DailyRecord> records,
+    List<Routine> routines,
+    int periodDays,
+    WidgetRef ref,
+  ) {
+    final statsUsecase = ref.read(statsUsecaseProvider);
+    final chartData = statsUsecase.buildChartData(
+      records,
+      routines,
+      periodDays,
+    );
 
     if (chartData.isEmpty) {
       return Card(
@@ -247,6 +227,11 @@ class _StatsScreenState extends State<StatsScreen> {
           ),
         ),
       );
+    }
+
+    final spots = <FlSpot>[];
+    for (int i = 0; i < chartData.length; i++) {
+      spots.add(FlSpot(i.toDouble(), chartData[i].completionRate));
     }
 
     return Card(
@@ -298,18 +283,22 @@ class _StatsScreenState extends State<StatsScreen> {
                         },
                       ),
                     ),
+                    rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
                     bottomTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
-                        interval: _selectedPeriod > 14 ? 7 : 1,
+                        interval: (periodDays / 7).ceilToDouble(),
                         getTitlesWidget: (value, meta) {
                           final index = value.toInt();
                           if (index < 0 || index >= chartData.length) {
-                            return const SizedBox.shrink();
+                            return const SizedBox();
                           }
-                          final date = DateTime.now().subtract(
-                            Duration(days: chartData.length - 1 - index),
-                          );
+                          final date = chartData[index].date;
                           return Text(
                             '${date.month}/${date.day}',
                             style: const TextStyle(
@@ -320,28 +309,18 @@ class _StatsScreenState extends State<StatsScreen> {
                         },
                       ),
                     ),
-                    topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
                   ),
                   borderData: FlBorderData(show: false),
-                  minX: 0,
-                  maxX: (chartData.length - 1).toDouble(),
-                  minY: 0,
-                  maxY: 100,
                   lineBarsData: [
                     LineChartBarData(
-                      spots: chartData,
+                      spots: spots,
                       isCurved: true,
                       color: AppTheme.primaryColor,
                       barWidth: 3,
                       isStrokeCapRound: true,
                       dotData: FlDotData(
-                        show: _selectedPeriod <= 14,
-                        getDotPainter: (spot, percent, barData, index) {
+                        show: true,
+                        getDotPainter: (spot, percent, bar, index) {
                           return FlDotCirclePainter(
                             radius: 4,
                             color: Colors.white,
@@ -356,6 +335,8 @@ class _StatsScreenState extends State<StatsScreen> {
                       ),
                     ),
                   ],
+                  minY: 0,
+                  maxY: 100,
                 ),
               ),
             ),
@@ -365,40 +346,10 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
-  List<FlSpot> _buildChartData() {
-    final provider = context.read<AppProvider>();
-    final routines = provider.allRoutines;
-    final spots = <FlSpot>[];
-
-    for (int i = 0; i < _selectedPeriod; i++) {
-      final date = DateTime.now().subtract(
-        Duration(days: _selectedPeriod - 1 - i),
-      );
-      final record = _records.firstWhere(
-        (r) => DateHelper.isSameDay(r.date, date),
-        orElse: () => DailyRecord(date: date, completedRoutineIds: []),
-      );
-
-      final expectedCount = routines.where((r) => r.isActive).length;
-      final completedCount = record.completedRoutineIds.length;
-      final rate = expectedCount > 0
-          ? (completedCount / expectedCount * 100).clamp(0.0, 100.0)
-          : 0.0;
-
-      spots.add(FlSpot(i.toDouble(), rate));
-    }
-
-    return spots;
-  }
-
-  Widget _buildHistoryList() {
-    if (_records.isEmpty) {
+  Widget _buildHistoryList(List<DailyRecord> records) {
+    if (records.isEmpty) {
       return const SizedBox.shrink();
     }
-
-    // 日付でソート（新しい順）
-    final sortedRecords = List<DailyRecord>.from(_records)
-      ..sort((a, b) => b.date.compareTo(a.date));
 
     return Card(
       child: Column(
@@ -411,7 +362,7 @@ class _StatsScreenState extends State<StatsScreen> {
                 Icon(Icons.history, color: AppTheme.primaryColor),
                 SizedBox(width: 8),
                 Text(
-                  '記録履歴',
+                  '履歴',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ],
@@ -421,123 +372,41 @@ class _StatsScreenState extends State<StatsScreen> {
           ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: sortedRecords.length,
+            itemCount: records.length > 10 ? 10 : records.length,
             separatorBuilder: (context, index) => const Divider(height: 1),
             itemBuilder: (context, index) {
-              final record = sortedRecords[index];
-              return _buildHistoryItem(record);
+              final record = records[index];
+              return ListTile(
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: record.completedRoutineIds.isNotEmpty
+                        ? AppTheme.success.withValues(alpha: 0.1)
+                        : Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    record.completedRoutineIds.isNotEmpty
+                        ? Icons.check_circle
+                        : Icons.circle_outlined,
+                    color: record.completedRoutineIds.isNotEmpty
+                        ? AppTheme.success
+                        : AppTheme.textHint,
+                  ),
+                ),
+                title: Text(DateService.formatDate(record.date)),
+                subtitle: Text(
+                  '${record.completedRoutineIds.length}件達成',
+                  style: const TextStyle(color: AppTheme.textSecondary),
+                ),
+                trailing: record.diary != null && record.diary!.isNotEmpty
+                    ? const Icon(Icons.edit_note, color: AppTheme.textHint)
+                    : null,
+              );
             },
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildHistoryItem(DailyRecord record) {
-    final provider = context.read<AppProvider>();
-    final routines = provider.allRoutines;
-    final expectedCount = routines.where((r) => r.isActive).length;
-    final completedCount = record.completedRoutineIds.length;
-    final rate = expectedCount > 0
-        ? (completedCount / expectedCount * 100).clamp(0.0, 100.0)
-        : 0.0;
-
-    return ListTile(
-      leading: Container(
-        width: 48,
-        height: 48,
-        decoration: BoxDecoration(
-          color: _getRateColor(rate).withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Center(
-          child: Text(
-            '${rate.toInt()}%',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: _getRateColor(rate),
-            ),
-          ),
-        ),
-      ),
-      title: Text(DateHelper.formatDate(record.date)),
-      subtitle: Text(
-        '$completedCount件達成',
-        style: const TextStyle(color: AppTheme.textSecondary),
-      ),
-      trailing: record.diary != null && record.diary!.isNotEmpty
-          ? const Icon(Icons.note, color: AppTheme.textHint)
-          : null,
-      onTap: () => _showRecordDetail(record),
-    );
-  }
-
-  Color _getRateColor(double rate) {
-    if (rate >= 80) return AppTheme.success;
-    if (rate >= 50) return AppTheme.primaryColor;
-    if (rate >= 30) return AppTheme.warning;
-    return AppTheme.error;
-  }
-
-  void _showRecordDetail(DailyRecord record) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.5,
-        minChildSize: 0.3,
-        maxChildSize: 0.8,
-        expand: false,
-        builder: (context, scrollController) => Padding(
-          padding: const EdgeInsets.all(16),
-          child: ListView(
-            controller: scrollController,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                DateHelper.formatDate(record.date),
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                '達成したルーティン: ${record.completedRoutineIds.length}件',
-                style: const TextStyle(color: AppTheme.textSecondary),
-              ),
-              if (record.diary != null && record.diary!.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                const Text(
-                  '日記',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(record.diary!),
-                ),
-              ],
-            ],
-          ),
-        ),
       ),
     );
   }

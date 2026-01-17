@@ -1,124 +1,130 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../providers/app_provider.dart';
-import '../models/custom_holiday.dart';
-import '../services/date_helper.dart';
+import '../../model/custom_holiday.dart';
+import '../../service/date_service.dart';
 import '../theme/app_theme.dart';
+import '../providers/app_providers.dart';
 
 /// 設定画面 - 臨時休日の設定など
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(title: const Text('設定')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // 臨時休日設定
-          _buildCustomHolidaysSection(context),
+          _buildCustomHolidaysSection(context, ref),
           const SizedBox(height: 24),
-
-          // アプリ情報
           _buildAppInfoSection(context),
         ],
       ),
     );
   }
 
-  Widget _buildCustomHolidaysSection(BuildContext context) {
-    return Consumer<AppProvider>(
-      builder: (context, provider, child) {
-        final holidays = provider.customHolidays;
+  Widget _buildCustomHolidaysSection(BuildContext context, WidgetRef ref) {
+    final holidaysAsync = ref.watch(customHolidaysProvider);
 
-        return Card(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppTheme.holidayColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(
-                        Icons.event_busy,
-                        color: AppTheme.holidayColor,
-                      ),
+    return holidaysAsync.when(
+      loading: () => const Card(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      ),
+      error: (e, s) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text('エラー: $e'),
+        ),
+      ),
+      data: (holidays) => Card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppTheme.holidayColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '臨時休日',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '有給休暇などの臨時休日を設定',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.add_circle,
-                        color: AppTheme.primaryColor,
-                      ),
-                      onPressed: () => _addCustomHoliday(context),
-                    ),
-                  ],
-                ),
-              ),
-              if (holidays.isNotEmpty) ...[
-                const Divider(height: 1),
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: holidays.length,
-                  separatorBuilder: (context, index) =>
-                      const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final holiday = holidays[index];
-                    return _buildHolidayItem(context, holiday, provider);
-                  },
-                ),
-              ] else
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Center(
-                    child: Text(
-                      '臨時休日はありません',
-                      style: TextStyle(color: AppTheme.textSecondary),
+                    child: const Icon(
+                      Icons.event_busy,
+                      color: AppTheme.holidayColor,
                     ),
                   ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '臨時休日',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '有給休暇などの臨時休日を設定',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.add_circle,
+                      color: AppTheme.primaryColor,
+                    ),
+                    onPressed: () => _addCustomHoliday(context, ref),
+                  ),
+                ],
+              ),
+            ),
+            if (holidays.isNotEmpty) ...[
+              const Divider(height: 1),
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: holidays.length,
+                separatorBuilder: (context, index) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final holiday = holidays[index];
+                  return _buildHolidayItem(context, holiday, ref);
+                },
+              ),
+            ] else
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(
+                  child: Text(
+                    '臨時休日はありません',
+                    style: TextStyle(color: AppTheme.textSecondary),
+                  ),
                 ),
-            ],
-          ),
-        );
-      },
+              ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildHolidayItem(
     BuildContext context,
     CustomHoliday holiday,
-    AppProvider provider,
+    WidgetRef ref,
   ) {
     final isPast = holiday.date.isBefore(DateTime.now());
 
@@ -138,7 +144,7 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       title: Text(
-        DateHelper.formatDate(holiday.date),
+        DateService.formatDate(holiday.date),
         style: TextStyle(
           color: isPast ? AppTheme.textSecondary : AppTheme.textPrimary,
         ),
@@ -151,12 +157,12 @@ class SettingsScreen extends StatelessWidget {
           : null,
       trailing: IconButton(
         icon: const Icon(Icons.delete_outline, color: AppTheme.error),
-        onPressed: () => _confirmDeleteHoliday(context, holiday, provider),
+        onPressed: () => _confirmDeleteHoliday(context, holiday, ref),
       ),
     );
   }
 
-  Future<void> _addCustomHoliday(BuildContext context) async {
+  Future<void> _addCustomHoliday(BuildContext context, WidgetRef ref) async {
     final now = DateTime.now();
     DateTime? selectedDate;
     String? note;
@@ -169,7 +175,6 @@ class SettingsScreen extends StatelessWidget {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 日付選択ボタン
               InkWell(
                 onTap: () async {
                   final picked = await showDatePicker(
@@ -199,7 +204,7 @@ class SettingsScreen extends StatelessWidget {
                       const SizedBox(width: 12),
                       Text(
                         selectedDate != null
-                            ? DateHelper.formatDate(selectedDate!)
+                            ? DateService.formatDate(selectedDate!)
                             : '日付を選択',
                         style: TextStyle(
                           color: selectedDate != null
@@ -212,7 +217,6 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              // メモ入力
               TextField(
                 decoration: const InputDecoration(
                   labelText: 'メモ（任意）',
@@ -241,14 +245,15 @@ class SettingsScreen extends StatelessWidget {
     );
 
     if (result == true && selectedDate != null && context.mounted) {
-      final provider = context.read<AppProvider>();
-      await provider.addCustomHoliday(selectedDate!, note: note);
+      await ref
+          .read(appNotifierProvider.notifier)
+          .addCustomHoliday(selectedDate!, note: note);
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '${DateHelper.formatDate(selectedDate!)}を臨時休日に設定しました',
+              '${DateService.formatDate(selectedDate!)}を臨時休日に設定しました',
             ),
           ),
         );
@@ -259,13 +264,13 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _confirmDeleteHoliday(
     BuildContext context,
     CustomHoliday holiday,
-    AppProvider provider,
+    WidgetRef ref,
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('削除の確認'),
-        content: Text('${DateHelper.formatDate(holiday.date)}を臨時休日から削除しますか？'),
+        content: Text('${DateService.formatDate(holiday.date)}を臨時休日から削除しますか？'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -280,11 +285,15 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
 
-    if (confirmed == true && context.mounted) {
-      await provider.removeCustomHoliday(holiday.date);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('臨時休日を削除しました')));
+    if (confirmed == true) {
+      await ref
+          .read(appNotifierProvider.notifier)
+          .removeCustomHoliday(holiday.date);
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('臨時休日を削除しました')));
+      }
     }
   }
 
@@ -305,55 +314,17 @@ class SettingsScreen extends StatelessWidget {
                 color: AppTheme.primaryColor,
               ),
             ),
-            title: const Text('Metro（めとろ）'),
-            subtitle: const Text('バージョン 1.0.0'),
+            title: const Text('Metro'),
+            subtitle: const Text('Version 1.0.0'),
           ),
           const Divider(height: 1),
           ListTile(
             leading: const SizedBox(width: 40),
-            title: const Text('このアプリについて'),
-            subtitle: const Text('規則正しい生活を送るためのToDoアプリ'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _showAboutDialog(context),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showAboutDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.train, color: AppTheme.primaryColor),
-            SizedBox(width: 8),
-            Text('Metro'),
-          ],
-        ),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Metro（めとろ）は、規則正しい生活を送るためのToDoアプリです。',
-              style: TextStyle(height: 1.5),
+            title: const Text('規則正しい生活を送るためのToDoアプリ'),
+            subtitle: const Text(
+              '平日と休日で異なるルーティンを設定し、毎日の習慣化をサポートします。',
+              style: TextStyle(fontSize: 12),
             ),
-            SizedBox(height: 12),
-            Text('機能:', style: TextStyle(fontWeight: FontWeight.bold)),
-            SizedBox(height: 4),
-            Text('• 平日/休日ごとのルーティン設定'),
-            Text('• 時間になったらプッシュ通知'),
-            Text('• 臨時休日の設定'),
-            Text('• 1日の振り返りと日記'),
-            Text('• 達成率の推移グラフ'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('閉じる'),
           ),
         ],
       ),

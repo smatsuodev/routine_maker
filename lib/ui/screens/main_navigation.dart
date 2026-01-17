@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../theme/app_theme.dart';
 import 'home_screen.dart';
@@ -8,34 +10,28 @@ import 'stats_screen.dart';
 import 'settings_screen.dart';
 
 /// メインナビゲーション画面
-class MainNavigation extends StatefulWidget {
+class MainNavigation extends HookConsumerWidget {
   const MainNavigation({super.key});
 
   @override
-  State<MainNavigation> createState() => _MainNavigationState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Hooksでローカル状態を管理
+    final currentIndex = useState(0);
 
-class _MainNavigationState extends State<MainNavigation> {
-  int _currentIndex = 0;
+    final screens = const [
+      HomeScreen(),
+      RoutineListScreen(),
+      ReflectionScreen(),
+      StatsScreen(),
+      SettingsScreen(),
+    ];
 
-  final List<Widget> _screens = const [
-    HomeScreen(),
-    RoutineListScreen(),
-    ReflectionScreen(),
-    StatsScreen(),
-    SettingsScreen(),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(index: _currentIndex, children: _screens),
+      body: IndexedStack(index: currentIndex.value, children: screens),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
+        selectedIndex: currentIndex.value,
         onDestinationSelected: (index) {
-          setState(() {
-            _currentIndex = index;
-          });
+          currentIndex.value = index;
         },
         destinations: const [
           NavigationDestination(

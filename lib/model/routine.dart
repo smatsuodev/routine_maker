@@ -1,8 +1,4 @@
-/// ルーティンが適用される日のタイプ
-enum DayType {
-  weekday, // 平日
-  holiday, // 休日（土日祝）
-}
+import 'day_type.dart';
 
 /// ルーティン（毎日やること）のモデル
 class Routine {
@@ -16,7 +12,7 @@ class Routine {
   final int notifyMinutesBefore; // 何分前に通知するか（0なら通知なし）
   final DateTime createdAt;
 
-  Routine({
+  const Routine({
     this.id,
     required this.title,
     this.description,
@@ -25,13 +21,16 @@ class Routine {
     required this.dayType,
     this.isActive = true,
     this.notifyMinutesBefore = 5,
-    DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+    required this.createdAt,
+  });
 
   /// 表示用の時間文字列（例: 07:30）
   String get timeString {
     return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
   }
+
+  /// 分単位での時間を取得（ソート用）
+  int get totalMinutes => hour * 60 + minute;
 
   /// データベース保存用のMap
   Map<String, dynamic> toMap() {
@@ -87,4 +86,12 @@ class Routine {
       createdAt: createdAt ?? this.createdAt,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Routine && runtimeType == other.runtimeType && id == other.id;
+
+  @override
+  int get hashCode => id.hashCode;
 }

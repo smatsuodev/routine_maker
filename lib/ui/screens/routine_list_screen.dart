@@ -1,42 +1,26 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../providers/app_provider.dart';
-import '../models/routine.dart';
+import '../../model/routine.dart';
+import '../../model/day_type.dart';
 import '../theme/app_theme.dart';
+import '../providers/app_providers.dart';
 import 'routine_edit_screen.dart';
 
 /// ルーティン一覧・設定画面
-class RoutineListScreen extends StatefulWidget {
+class RoutineListScreen extends HookConsumerWidget {
   const RoutineListScreen({super.key});
 
   @override
-  State<RoutineListScreen> createState() => _RoutineListScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tabController = useTabController(initialLength: 2);
 
-class _RoutineListScreenState extends State<RoutineListScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('ルーティン設定'),
         bottom: TabBar(
-          controller: _tabController,
+          controller: tabController,
           indicatorColor: Colors.white,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white70,
@@ -47,24 +31,22 @@ class _RoutineListScreenState extends State<RoutineListScreen>
         ),
       ),
       body: TabBarView(
-        controller: _tabController,
+        controller: tabController,
         children: const [
           _RoutineListTab(dayType: DayType.weekday),
           _RoutineListTab(dayType: DayType.holiday),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _addRoutine(context),
+        onPressed: () => _addRoutine(context, tabController.index),
         icon: const Icon(Icons.add),
         label: const Text('ルーティンを追加'),
       ),
     );
   }
 
-  void _addRoutine(BuildContext context) {
-    final dayType = _tabController.index == 0
-        ? DayType.weekday
-        : DayType.holiday;
+  void _addRoutine(BuildContext context, int tabIndex) {
+    final dayType = tabIndex == 0 ? DayType.weekday : DayType.holiday;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -74,19 +56,21 @@ class _RoutineListScreenState extends State<RoutineListScreen>
   }
 }
 
-class _RoutineListTab extends StatelessWidget {
+class _RoutineListTab extends ConsumerWidget {
   final DayType dayType;
 
   const _RoutineListTab({required this.dayType});
 
   @override
-  Widget build(BuildContext context) {
-    return Consumer<AppProvider>(
-      builder: (context, provider, child) {
-        final routines = dayType == DayType.weekday
-            ? provider.weekdayRoutines
-            : provider.holidayRoutines;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final routinesAsync = dayType == DayType.weekday
+        ? ref.watch(weekdayRoutinesProvider)
+        : ref.watch(holidayRoutinesProvider);
 
+    return routinesAsync.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (error, stack) => Center(child: Text('エラー: $error')),
+      data: (routines) {
         if (routines.isEmpty) {
           return Center(
             child: Column(
@@ -125,20 +109,26 @@ class _RoutineListTab extends StatelessWidget {
           },
           itemBuilder: (context, index) {
             final routine = routines[index];
-            return _buildRoutineItem(context, routine, provider);
+            return _RoutineItem(
+              key: Key('routine_${routine.id}'),
+              routine: routine,
+            );
           },
         );
       },
     );
   }
+}
 
-  Widget _buildRoutineItem(
-    BuildContext context,
-    Routine routine,
-    AppProvider provider,
-  ) {
+class _RoutineItem extends ConsumerWidget {
+  final Routine routine;
+
+  const _RoutineItem({super.key, required this.routine});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     return Dismissible(
-      key: Key('routine_${routine.id}'),
+      key: Key('routine_dismissible_${routine.id}'),
       direction: DismissDirection.endToStart,
       background: Container(
         alignment: Alignment.centerRight,
@@ -172,22 +162,13 @@ class _RoutineListTab extends StatelessWidget {
       },
       onDismissed: (direction) {
         if (routine.id != null) {
-          provider.deleteRoutine(routine.id!);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('「${routine.title}」を削除しました'),
-              action: SnackBarAction(
-                label: '元に戻す',
-                onPressed: () {
-                  // Undo機能（将来的に実装）
-                },
-              ),
-            ),
-          );
+          ref.read(appNotifierProvider.notifier).deleteRoutine(routine.id!);
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('「${routine.title}」を削除しました')));
         }
       },
       child: Card(
-        key: Key('routine_card_${routine.id}'),
         margin: const EdgeInsets.only(bottom: 12),
         child: ListTile(
           contentPadding: const EdgeInsets.all(16),
@@ -261,9 +242,16 @@ class _RoutineListTab extends StatelessWidget {
           trailing: Switch(
             value: routine.isActive,
             onChanged: (value) {
-              provider.updateRoutine(routine.copyWith(isActive: value));
+              ref
+                  .read(appNotifierProvider.notifier)
+                  .updateRoutine(routine.copyWith(isActive: value));
             },
-            activeColor: AppTheme.primaryColor,
+            activeTrackColor: AppTheme.primaryColor.withValues(alpha: 0.5),
+            thumbColor: WidgetStateProperty.resolveWith((states) {
+              return states.contains(WidgetState.selected)
+                  ? AppTheme.primaryColor
+                  : null;
+            }),
           ),
           onTap: () {
             Navigator.push(

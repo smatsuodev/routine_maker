@@ -6,13 +6,13 @@ class DailyRecord {
   final String? diary; // 簡単な日記
   final DateTime createdAt;
 
-  DailyRecord({
+  const DailyRecord({
     this.id,
     required this.date,
     required this.completedRoutineIds,
     this.diary,
-    DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+    required this.createdAt,
+  });
 
   /// 日付のみを取得（時刻を除く）
   DateTime get dateOnly => DateTime(date.year, date.month, date.day);

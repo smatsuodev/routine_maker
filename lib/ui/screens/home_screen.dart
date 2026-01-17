@@ -1,30 +1,42 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../providers/app_provider.dart';
-import '../models/routine.dart';
-import '../services/date_helper.dart';
+import '../../model/routine.dart';
+import '../../model/day_type.dart';
+import '../../service/date_service.dart';
 import '../theme/app_theme.dart';
+import '../providers/app_providers.dart';
 
 /// ホーム画面 - 今日のルーティン一覧を表示
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Consumer<AppProvider>(
-      builder: (context, provider, child) {
-        if (provider.isLoading) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final todaysRoutinesAsync = ref.watch(todaysRoutinesProvider);
+    final todaysDayTypeAsync = ref.watch(todaysDayTypeProvider);
+    final todaysRecordAsync = ref.watch(todaysRecordProvider);
+
+    return todaysRoutinesAsync.when(
+      loading: () =>
+          const Scaffold(body: Center(child: CircularProgressIndicator())),
+      error: (error, stack) =>
+          Scaffold(body: Center(child: Text('エラー: $error'))),
+      data: (todaysRoutines) {
+        final isHoliday = todaysDayTypeAsync.maybeWhen(
+          data: (type) => type == DayType.holiday,
+          orElse: () => false,
+        );
+        final todaysRecord = todaysRecordAsync.maybeWhen(
+          data: (record) => record,
+          orElse: () => null,
+        );
+        final completedIds = todaysRecord?.completedRoutineIds ?? [];
 
         return Scaffold(
           appBar: AppBar(
             title: const Text('Metro'),
             actions: [
-              // 今日が平日か休日かを表示
               Container(
                 margin: const EdgeInsets.only(right: 16),
                 padding: const EdgeInsets.symmetric(
@@ -32,15 +44,15 @@ class HomeScreen extends StatelessWidget {
                   vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  color: provider.isHoliday
+                  color: isHoliday
                       ? AppTheme.holidayColor.withValues(alpha: 0.2)
                       : AppTheme.weekdayColor.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Text(
-                  provider.isHoliday ? '休日' : '平日',
+                  isHoliday ? '休日' : '平日',
                   style: TextStyle(
-                    color: provider.isHoliday
+                    color: isHoliday
                         ? AppTheme.holidayColor
                         : AppTheme.weekdayColor,
                     fontWeight: FontWeight.bold,
@@ -50,28 +62,34 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
           body: RefreshIndicator(
-            onRefresh: () => provider.loadData(),
+            onRefresh: () async {
+              ref.invalidate(todaysRoutinesProvider);
+              ref.invalidate(todaysRecordProvider);
+            },
             child: CustomScrollView(
               slivers: [
-                // 日付ヘッダー
                 SliverToBoxAdapter(child: _buildDateHeader()),
-                // 進捗カード
                 SliverToBoxAdapter(
-                  child: _buildProgressCard(context, provider),
+                  child: _buildProgressCard(todaysRoutines, completedIds),
                 ),
-                // ルーティンリスト
-                if (provider.todaysRoutines.isEmpty)
+                if (todaysRoutines.isEmpty)
                   SliverFillRemaining(
-                    child: _buildEmptyState(context, provider),
+                    child: _buildEmptyState(context, isHoliday),
                   )
                 else
                   SliverPadding(
                     padding: const EdgeInsets.all(16),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate((context, index) {
-                        final routine = provider.todaysRoutines[index];
-                        return _buildRoutineCard(context, routine, provider);
-                      }, childCount: provider.todaysRoutines.length),
+                        final routine = todaysRoutines[index];
+                        final isCompleted = completedIds.contains(routine.id);
+                        return _RoutineCard(
+                          routine: routine,
+                          isCompleted: isCompleted,
+                          completedIds: completedIds,
+                          todaysRecord: todaysRecord,
+                        );
+                      }, childCount: todaysRoutines.length),
                     ),
                   ),
               ],
@@ -87,7 +105,7 @@ class HomeScreen extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       child: Text(
-        DateHelper.formatDate(now),
+        DateService.formatDate(now),
         style: const TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.bold,
@@ -97,9 +115,10 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildProgressCard(BuildContext context, AppProvider provider) {
-    final todaysRoutines = provider.todaysRoutines;
-    final completedIds = provider.todaysRecord?.completedRoutineIds ?? [];
+  Widget _buildProgressCard(
+    List<Routine> todaysRoutines,
+    List<int> completedIds,
+  ) {
     final completedCount = completedIds.length;
     final totalCount = todaysRoutines.length;
     final progress = totalCount > 0 ? completedCount / totalCount : 0.0;
@@ -197,7 +216,7 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context, AppProvider provider) {
+  Widget _buildEmptyState(BuildContext context, bool isHoliday) {
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -205,7 +224,7 @@ class HomeScreen extends StatelessWidget {
           Icon(Icons.event_note_outlined, size: 80, color: AppTheme.textHint),
           const SizedBox(height: 16),
           Text(
-            provider.isHoliday ? '休日のルーティンがありません' : '平日のルーティンがありません',
+            isHoliday ? '休日のルーティンがありません' : '平日のルーティンがありません',
             style: const TextStyle(color: AppTheme.textSecondary, fontSize: 16),
           ),
           const SizedBox(height: 8),
@@ -217,15 +236,23 @@ class HomeScreen extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _buildRoutineCard(
-    BuildContext context,
-    Routine routine,
-    AppProvider provider,
-  ) {
-    final isCompleted =
-        provider.todaysRecord?.completedRoutineIds.contains(routine.id) ??
-        false;
+class _RoutineCard extends ConsumerWidget {
+  final Routine routine;
+  final bool isCompleted;
+  final List<int> completedIds;
+  final dynamic todaysRecord;
+
+  const _RoutineCard({
+    required this.routine,
+    required this.isCompleted,
+    required this.completedIds,
+    required this.todaysRecord,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
     final routineTime = DateTime(
       now.year,
@@ -249,15 +276,11 @@ class HomeScreen extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          // 完了/未完了を切り替え
-          _toggleRoutineCompletion(context, routine, provider, isCompleted);
-        },
+        onTap: () => _toggleCompletion(ref),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              // 時間
               Container(
                 width: 60,
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -281,7 +304,6 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 16),
-              // タイトルと説明
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -316,7 +338,6 @@ class HomeScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              // チェックアイコン
               Container(
                 width: 32,
                 height: 32,
@@ -337,16 +358,10 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  void _toggleRoutineCompletion(
-    BuildContext context,
-    Routine routine,
-    AppProvider provider,
-    bool isCurrentlyCompleted,
-  ) {
-    final currentIds =
-        provider.todaysRecord?.completedRoutineIds.toList() ?? [];
+  void _toggleCompletion(WidgetRef ref) {
+    final currentIds = completedIds.toList();
 
-    if (isCurrentlyCompleted) {
+    if (isCompleted) {
       currentIds.remove(routine.id);
     } else {
       if (routine.id != null && !currentIds.contains(routine.id)) {
@@ -354,9 +369,11 @@ class HomeScreen extends StatelessWidget {
       }
     }
 
-    provider.saveTodaysRecord(
-      completedRoutineIds: currentIds,
-      diary: provider.todaysRecord?.diary,
-    );
+    ref
+        .read(appNotifierProvider.notifier)
+        .saveTodaysRecord(
+          completedRoutineIds: currentIds,
+          diary: todaysRecord?.diary,
+        );
   }
 }

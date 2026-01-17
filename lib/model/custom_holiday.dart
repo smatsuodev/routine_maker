@@ -4,7 +4,7 @@ class CustomHoliday {
   final DateTime date;
   final String? note; // メモ（例: 「有給休暇」など）
 
-  CustomHoliday({this.id, required this.date, this.note});
+  const CustomHoliday({this.id, required this.date, this.note});
 
   /// 日付のみを取得
   DateTime get dateOnly => DateTime(date.year, date.month, date.day);

@@ -1,12 +1,16 @@
-import 'database_service.dart';
-import '../models/routine.dart';
+import '../model/day_type.dart';
+import '../repository/custom_holiday_repository.dart';
 
 /// 日付関連のヘルパーサービス
-class DateHelper {
-  static final DatabaseService _db = DatabaseService();
+class DateService {
+  final CustomHolidayRepository _customHolidayRepository;
+
+  DateService({CustomHolidayRepository? customHolidayRepository})
+    : _customHolidayRepository =
+          customHolidayRepository ?? CustomHolidayRepository();
 
   /// 日本の祝日（固定祝日）
-  static final Map<String, String> _fixedHolidays = {
+  static const Map<String, String> fixedHolidays = {
     '01-01': '元日',
     '02-11': '建国記念の日',
     '02-23': '天皇誕生日',
@@ -28,7 +32,7 @@ class DateHelper {
   static bool isFixedHoliday(DateTime date) {
     final key =
         '${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-    return _fixedHolidays.containsKey(key);
+    return fixedHolidays.containsKey(key);
   }
 
   /// 春分の日の計算（簡略版）
@@ -102,20 +106,18 @@ class DateHelper {
   }
 
   /// 日付が休日（土日祝＋カスタム休日）かどうか
-  static Future<bool> isHolidayWithCustom(DateTime date) async {
+  Future<bool> isHolidayWithCustom(DateTime date) async {
     if (isHoliday(date)) return true;
-    return await _db.isCustomHoliday(date);
+    return await _customHolidayRepository.isHoliday(date);
   }
 
   /// 今日適用されるべき日タイプを取得
-  static Future<DayType> getTodaysDayType() async {
-    final today = DateTime.now();
-    final isHol = await isHolidayWithCustom(today);
-    return isHol ? DayType.holiday : DayType.weekday;
+  Future<DayType> getTodaysDayType() async {
+    return getDayType(DateTime.now());
   }
 
   /// 指定日の日タイプを取得
-  static Future<DayType> getDayType(DateTime date) async {
+  Future<DayType> getDayType(DateTime date) async {
     final isHol = await isHolidayWithCustom(date);
     return isHol ? DayType.holiday : DayType.weekday;
   }
