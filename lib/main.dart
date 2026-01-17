@@ -1,19 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'providers/app_provider.dart';
+import 'screens/main_navigation.dart';
+import 'theme/app_theme.dart';
 
 void main() {
-  runApp(const MainApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const MetroApp());
 }
 
-class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+class MetroApp extends StatelessWidget {
+  const MetroApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
-      home: Scaffold(
-        body: Center(
-          child: Text('Hello World!'),
-        ),
+    return ChangeNotifierProvider(
+      create: (context) => AppProvider()..initialize(),
+      child: MaterialApp(
+        title: 'Metro',
+        theme: AppTheme.lightTheme,
+        debugShowCheckedModeBanner: false,
+        home: const MainNavigation(),
       ),
     );
   }
